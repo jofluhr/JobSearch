@@ -8,7 +8,7 @@ from opentelemetry.trace import StatusCode
 
 from jobsearch.career import ScanCounts
 from jobsearch import ai, db, scoring, tracing, usage
-from jobsearch.cli import career_summary, cmd_daily, cmd_status
+from jobsearch.cli import career_summary, cmd_daily, cmd_dashboard, cmd_status
 from jobsearch.config import ConfigError
 from tests.conftest import TERMS, FakeAi, TermsAi, add_job
 
@@ -236,3 +236,89 @@ def test_a_step_that_raises_ends_its_span_failed(cfg, spans):
     finished = {s.name: s for s in spans.get_finished_spans()}
     assert finished["collect"].status.status_code == StatusCode.ERROR
     assert finished["daily run"].status.status_code == StatusCode.ERROR
+
+
+class FakeServer:
+    def __init__(self):
+        self.ran = False
+
+    def run(self, host, port):
+        self.ran = True
+
+
+@pytest.fixture
+def dashboard_env(monkeypatch):
+    """The dashboard command without a socket, a server, a timer thread or a browser."""
+    env = {"busy": False, "opened": [], "timers": [], "server": FakeServer()}
+    monkeypatch.setattr("jobsearch.cli._port_busy", lambda port: env["busy"])
+    monkeypatch.setattr("jobsearch.cli.open_app_window", lambda url: env["opened"].append(url))
+    monkeypatch.setattr("jobsearch.dashboard.create_app", lambda cfg: env["server"])
+
+    class Timer:
+        def __init__(self, delay, fn, args):
+            env["timers"].append((fn, args))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr("threading.Timer", Timer)
+    return env
+
+
+def test_dashboard_app_when_already_running_only_opens_a_window(cfg, dashboard_env):
+    dashboard_env["busy"] = True
+    assert cmd_dashboard(cfg, 8765, True, app_window=True) == 0
+    assert dashboard_env["opened"] == ["http://127.0.0.1:8765/"]
+    assert not dashboard_env["server"].ran
+
+
+def test_dashboard_without_app_still_refuses_a_busy_port(cfg, dashboard_env, capsys):
+    dashboard_env["busy"] = True
+    assert cmd_dashboard(cfg, 8765, True) == 1
+    assert dashboard_env["opened"] == []
+    assert "schon belegt" in capsys.readouterr().err
+
+
+def test_dashboard_app_starts_the_server_and_opens_the_app_window(cfg, dashboard_env):
+    import jobsearch.cli as cli
+
+    assert cmd_dashboard(cfg, 8765, True, app_window=True) == 0
+    assert dashboard_env["server"].ran
+    assert dashboard_env["timers"] == [(cli.open_app_window, ("http://127.0.0.1:8765/",))]
+
+
+def test_app_window_uses_edge_and_falls_back_to_the_default_browser(monkeypatch):
+    from jobsearch import cli
+
+    started, browsed = [], []
+    monkeypatch.setattr("subprocess.Popen", lambda cmd: started.append(cmd))
+    monkeypatch.setattr("webbrowser.open", lambda url: browsed.append(url))
+
+    monkeypatch.setattr(cli, "_edge_path", lambda: "C:/Edge/msedge.exe")
+    cli.open_app_window("http://127.0.0.1:8765/")
+    assert started == [["C:/Edge/msedge.exe", "--app=http://127.0.0.1:8765/"]] and browsed == []
+
+    monkeypatch.setattr(cli, "_edge_path", lambda: None)
+    cli.open_app_window("http://127.0.0.1:8765/")
+    assert browsed == ["http://127.0.0.1:8765/"]
+
+
+def test_app_window_falls_back_when_edge_fails_to_start(monkeypatch):
+    from jobsearch import cli
+
+    def fail(cmd):
+        raise OSError("gone")
+
+    browsed = []
+    monkeypatch.setattr("subprocess.Popen", fail)
+    monkeypatch.setattr("webbrowser.open", lambda url: browsed.append(url))
+    monkeypatch.setattr(cli, "_edge_path", lambda: "C:/Edge/msedge.exe")
+    cli.open_app_window("http://127.0.0.1:8765/")
+    assert browsed == ["http://127.0.0.1:8765/"]
+
+
+def test_dashboard_app_and_no_browser_exclude_each_other():
+    from jobsearch.cli import main
+
+    with pytest.raises(SystemExit):
+        main(["dashboard", "--app", "--no-browser"])

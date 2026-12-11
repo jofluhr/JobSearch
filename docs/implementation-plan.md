@@ -307,6 +307,7 @@ JobSearch/
 ### Phase 7: Dashboard
 
 - `jobsearch dashboard`: Flask on `127.0.0.1`, opens the browser.
+  - `--app` is meant for a desktop shortcut that starts it with `pythonw.exe`, so no console window opens. It opens an Edge app window (`msedge --app=URL`, with the path from the App Paths registry key), and the default browser if Edge is missing. If the port is already taken, it opens only the window and exits with 0, because under `pythonw` nobody would see the busy-port message. Without `--app` a busy port is still an error. `--app` and `--no-browser` exclude each other.
 - Job list with filters (Fit score, Job status, Eligibility, date, Source), "new since last visit" marker, low-confidence and Generic job badges.
 - Detail view: full description, all Postings with links, score reasoning with matching and missing skills, Reopening chain.
 - Status buttons with an optional Feedback note. "applied" sets `applied_on` to today.

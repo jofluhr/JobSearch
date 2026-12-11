@@ -11,6 +11,7 @@ import sys
 import time
 from datetime import date, timedelta
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 from . import ai, config, db, evaluation, geo, guard, scheduler, tracing, usage
 from .career import ScanCounts, run_career_scan, scan_due
@@ -450,20 +451,65 @@ def cmd_market(cfg: Config, regroup: bool = False, since: date | None = None, un
     return 0
 
 
-def cmd_dashboard(cfg: Config, port: int, open_browser: bool) -> int:
+def _port_busy(port: int) -> bool:
     import socket
+
+    with socket.socket() as probe:
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _edge_path() -> str | None:
+    """Edge from the App Paths registry key that `start msedge` uses as well; None if there is none."""
+    try:
+        import winreg
+    except ImportError:  # not Windows
+        return None
+    key_path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, key_path) as key:
+                path = winreg.QueryValue(key, None)
+        except OSError:
+            continue
+        if path and Path(path).is_file():
+            return path
+    return None
+
+
+def open_app_window(url: str) -> None:
+    """The dashboard in an Edge app window (no tabs or address bar), or else in the default browser."""
+    import subprocess
+    import webbrowser
+
+    edge = _edge_path()
+    if edge:
+        try:
+            subprocess.Popen([edge, f"--app={url}"])
+            return
+        except OSError as e:
+            log.warning("Edge app window failed: %s", e)
+    webbrowser.open(url)
+
+
+def cmd_dashboard(cfg: Config, port: int, open_browser: bool, app_window: bool = False) -> int:
+    """With app_window, as a desktop shortcut runs it under pythonw: a dashboard that is already running
+    only gets a new window, since there is no console to show the busy port."""
     import threading
     import webbrowser
 
     from .dashboard import create_app
 
-    with socket.socket() as probe:  # before the browser opens on whatever else holds the port
-        if probe.connect_ex(("127.0.0.1", port)) == 0:
-            print(f"Port {port} ist schon belegt, läuft das Dashboard schon? Sonst --port wählen.", file=sys.stderr)
-            return 1
     url = f"http://127.0.0.1:{port}/"
+    if _port_busy(port):  # before the browser opens on whatever else holds the port
+        if app_window:
+            open_app_window(url)
+            return 0
+        print(f"Port {port} ist schon belegt, läuft das Dashboard schon? Sonst --port wählen.", file=sys.stderr)
+        return 1
     print(f"Dashboard: {url} (beenden mit Strg+C)")
-    if open_browser:
+    if app_window:
+        threading.Timer(1.0, open_app_window, (url,)).start()
+    elif open_browser:
         threading.Timer(1.0, webbrowser.open, (url,)).start()
     create_app(cfg).run(host="127.0.0.1", port=port)
     return 0
@@ -492,7 +538,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("career-scan", help="Nur die Karriereseiten prüfen (ohne Bewertung)")
     dashboard = sub.add_parser("dashboard", help="Dashboard im Browser öffnen")
     dashboard.add_argument("--port", type=int, default=8765)
-    dashboard.add_argument("--no-browser", action="store_true", help="Browser nicht automatisch öffnen")
+    window = dashboard.add_mutually_exclusive_group()
+    window.add_argument("--no-browser", action="store_true", help="Browser nicht automatisch öffnen")
+    window.add_argument("--app", action="store_true",
+                        help="Im Edge-App-Fenster öffnen; läuft das Dashboard schon, nur das Fenster öffnen "
+                             "(für eine Verknüpfung mit pythonw.exe)")
     market = sub.add_parser("market", help="Marktbericht: aktive Firmen und Skill-Gruppen (bis zu 3 KI-Aufrufe)")
     market.add_argument("--regroup", action="store_true", help="Alle Skill-Gruppen verwerfen und neu bilden")
     market.add_argument("--since", type=date.fromisoformat, help="Skill-Tabelle: erster Tag (JJJJ-MM-TT)")
@@ -561,7 +611,7 @@ def _dispatch(cfg: Config, args: argparse.Namespace) -> int:
     elif args.command == "career-setup":
         return cmd_career_setup(cfg, args.recheck)
     elif args.command == "dashboard":
-        return cmd_dashboard(cfg, args.port, not args.no_browser)
+        return cmd_dashboard(cfg, args.port, not args.no_browser, args.app)
     elif args.command == "eval":
         return cmd_eval(cfg, args.changes, args.since, args.until, args.split, args.scores, args.by, args.funnel,
                         args.usage)

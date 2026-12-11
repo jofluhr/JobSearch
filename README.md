@@ -109,6 +109,7 @@ A term you accept in the repo, for example a common technical word that is also 
 .venv\Scripts\python -m jobsearch rescore  # rate ★ Jobs from an older scoring prompt again (1 AI call per batch)
 .venv\Scripts\python -m jobsearch status   # counts and the last runs
 .venv\Scripts\python -m jobsearch dashboard # local web page: Jobs, details, Job status and notes
+.venv\Scripts\python -m jobsearch dashboard --app  # the same in an Edge app window; if it runs already, only the window
 .venv\Scripts\python -m jobsearch career-setup [--recheck]  # find career pages with web search (one time)
 .venv\Scripts\python -m jobsearch career-scan  # check career pages now (otherwise weekly inside daily)
 .venv\Scripts\python -m jobsearch eval [--since D] [--until D] [--split D]  # metrics per stage and Search term
@@ -123,6 +124,8 @@ A term you accept in the repo, for example a common technical word that is also 
 .venv\Scripts\python -m jobsearch uninstall-task  # remove that task again
 .venv\Scripts\python -m pytest             # tests, never touch the network
 ```
+
+To open the dashboard without a console, make a desktop shortcut with the target `"<repo>\.venv\Scripts\pythonw.exe" -m jobsearch dashboard --app` and the repo folder as "Start in". `pythonw` opens no console window. The first click starts the server, each later click only opens a new window. The server runs until logoff, or until you end `pythonw.exe` in Task Manager.
 
 The Weekly report is made by the Daily run once a week (`REPORT_INTERVAL_DAYS`), after scoring. Plain Python computes the pipeline's metrics (per stage, per active Search term, Fit score against Job status, found-elsewhere openings), each with an ID and the count it rests on; one AI call reads them and recommends up to five changes, each citing metric IDs. The AI writes no numbers: the report shows the values from the database, and a Recommendation whose text has a number its evidence does not back, that rests on too few Jobs, or whose target does not fit (a term that is not active, a word already excluded) is dropped and counted. The report lands in `data/reports/YYYY-Www.md`, on the dashboard page "Wochenbericht", and in a toast.
 
