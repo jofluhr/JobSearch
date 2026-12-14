@@ -31,7 +31,8 @@ STATUS_LABELS = {"new": "neu", "interesting": "interessant", "not_interesting": 
                  "applied": "beworben", "rejected": "abgelehnt"}
 ELIGIBILITY_LABELS = {"reach": "in Reichweite oder unklar", "eligible": "in Reichweite", "unclear": "unklar",
                       "ineligible": "außerhalb", "all": "alle"}
-SOURCE_LABELS = {"bundesagentur": "Bundesagentur", "indeed": "Indeed", "career_page": "Karriereseite"}
+SOURCE_LABELS = {"bundesagentur": "Bundesagentur", "indeed": "Indeed", "jobs_ch": "jobs.ch",
+                 "career_page": "Karriereseite"}
 TIERS = {"3": "★★★", "2": "★★", "1": "★"}
 TIER_LABELS = {**TIERS, "none": "unbewertet", "sorted_out": "aussortiert"}
 # Sorted out Jobs are hidden until the candidate sets a Job status.

@@ -25,6 +25,33 @@ def test_decide(title, distance, target, homeoffice, expected):
     assert decide(RULES, title, distance, target, homeoffice).eligibility == expected
 
 
+WIDE_JOBS_CH = Rules(30, 70, ("Praktik",), radius_jobs_ch_km=80)
+
+
+@pytest.mark.parametrize(
+    "source, distance, target, expected",
+    [
+        ("jobs_ch", 60, False, "eligible"),
+        ("jobs_ch", 80, False, "eligible"),
+        ("jobs_ch", 85, False, "ineligible"),
+        ("jobs_ch", 75, True, "eligible"),  # the wider of the two radii counts for a Target company
+        ("bundesagentur", 60, False, "ineligible"),
+        ("indeed", 60, False, "ineligible"),
+        (None, 60, False, "ineligible"),
+    ],
+)
+def test_jobs_ch_has_its_own_radius(source, distance, target, expected):
+    assert decide(WIDE_JOBS_CH, "Musterplaner", distance, target, False, source).eligibility == expected
+
+
+def test_without_a_jobs_ch_radius_jobs_ch_uses_the_normal_one():
+    assert decide(RULES, "Musterplaner", 45, False, False, "jobs_ch").reason == "Entfernung 45 km"
+
+
+def test_exclusions_also_hold_within_the_jobs_ch_radius():
+    assert decide(WIDE_JOBS_CH, "Praktikum", 60, False, False, "jobs_ch").eligibility == "ineligible"
+
+
 def test_reason_names_the_matching_exclusion():
     assert decide(RULES, "Praktikant Marketing", 1, False, False).reason == "Ausschlussliste: Praktik"
 

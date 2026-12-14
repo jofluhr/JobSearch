@@ -24,7 +24,8 @@ from .notify import notify, toast
 from .scoring import backlog, run_rescoring, run_scoring
 from .search_terms import active_terms, derived_terms, is_current, refresh_derived, switched_off
 from .sources.bundesagentur import BundesagenturClient
-from .sources.indeed_mail import Mailbox
+from .sources.alert_mail import Mailbox
+from .sources.jobs_ch import JobsChClient
 
 log = logging.getLogger(__name__)
 
@@ -222,23 +223,28 @@ def _terms_for_run(cfg: Config, conn, ask) -> tuple[list[str], list[str]]:
     return terms, warnings
 
 
-def cmd_daily(cfg: Config, score: bool, career: str = "auto", *, client=None, ask=ai.ask) -> int:
+def cmd_daily(cfg: Config, score: bool, career: str = "auto", *, client=None, jobs_ch=None, ask=ai.ask) -> int:
     """career: 'auto' scans career pages when due, 'force' always, 'off' never."""
     cfg.require_home()
     rules = Rules(cfg.radius_km, cfg.radius_target_company_km,
-                  tuple(config.read_list_file(cfg.exclusions_path)))
+                  tuple(config.read_list_file(cfg.exclusions_path)), cfg.radius_jobs_ch_km)
     targets = load_target_companies(cfg.companies_path)
     conn = db.connect(cfg.db_path)
     terms, warnings = terms_for_run(cfg, conn, ask)
     for warning in warnings:
         print(warning, file=sys.stderr)
     mailbox = Mailbox(cfg.imap_host, cfg.imap_user, cfg.imap_password) if cfg.imap_configured else None
-    counts = run_daily(conn, cfg, client or BundesagenturClient(), targets, rules, terms, mailbox=mailbox)
+    jobs_ch = (jobs_ch or JobsChClient()) if mailbox else None
+    counts = run_daily(conn, cfg, client or BundesagenturClient(), targets, rules, terms, mailbox=mailbox,
+                       jobs_ch=jobs_ch)
     print(json.dumps({k: v for k, v in counts.__dict__.items() if k != "errors"}, ensure_ascii=False))
     if counts.lookups:
         print(f"Volltext gesucht: {counts.lookups}, gefunden: {counts.lookup_hits}, "
               f"schon bekannt: {counts.lookup_known}, verworfen: {counts.lookup_dropped}, "
               f"fehlgeschlagen: {counts.lookup_failures}")
+    if counts.jobs_ch_details or counts.jobs_ch_detail_failures:
+        print(f"jobs.ch-Volltexte gelesen: {counts.jobs_ch_details}, "
+              f"fehlgeschlagen: {counts.jobs_ch_detail_failures}")
     for error in counts.errors:
         print(f"Fehler: {error}", file=sys.stderr)
     status = 1 if counts.errors else 0
@@ -345,7 +351,8 @@ def cmd_uninstall_task() -> int:
 def cmd_career_scan(cfg: Config) -> int:
     """Only the Career scan. Its new Jobs are scored by the next daily or score run."""
     cfg.require_home()
-    rules = Rules(cfg.radius_km, cfg.radius_target_company_km, tuple(config.read_list_file(cfg.exclusions_path)))
+    rules = Rules(cfg.radius_km, cfg.radius_target_company_km, tuple(config.read_list_file(cfg.exclusions_path)),
+                  cfg.radius_jobs_ch_km)
     warnings = career_scan(cfg, db.connect(cfg.db_path), rules, load_target_companies(cfg.companies_path))
     return 1 if warnings else 0
 

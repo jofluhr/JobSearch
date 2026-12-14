@@ -1,6 +1,6 @@
 # JobSearch
 
-Daily, mostly automated job discovery for one candidate. It collects postings from the Bundesagentur für Arbeit, Indeed alert mails and company career pages, merges duplicates into real openings, decides with plain rules whether a job is in reach, and keeps everything in a local SQLite database. AI scoring runs through Claude Code on a subscription, with no API costs.
+Daily, mostly automated job discovery for one candidate. It collects postings from the Bundesagentur für Arbeit, Indeed and jobs.ch alert mails and company career pages, merges duplicates into real openings, decides with plain rules whether a job is in reach, and keeps everything in a local SQLite database. AI scoring runs through Claude Code on a subscription, with no API costs.
 
 The vocabulary is defined in [CONTEXT.md](CONTEXT.md), the main decisions are in [docs/adr](docs/adr/), and the build order is in [docs/implementation-plan.md](docs/implementation-plan.md).
 
@@ -15,6 +15,7 @@ flowchart LR
     subgraph Sources
         BA[Bundesagentur API]
         IM[Indeed alert mail<br/>IMAP]
+        JC[jobs.ch alert mail<br/>IMAP + detail page]
         CP[Career pages<br/>requests / Playwright]
     end
     subgraph Rules["Plain Python, no AI"]
@@ -36,6 +37,7 @@ flowchart LR
     ST --> BA
     BA --> DD
     IM --> DD
+    JC --> DD
     IM -. full-text lookup .-> BA
     CP --> HS --> EX --> DD
     DD --> EL --> DB
@@ -152,9 +154,11 @@ Use `127.0.0.1`, not `localhost`: on Windows each connection to `localhost` firs
 ## How Eligibility works
 
 - Distances are straight-line from home. Within `RADIUS_KM` is in reach, and within `RADIUS_TARGET_COMPANY_KM` for Target companies.
+- A Job first found in a jobs.ch alert mail uses `RADIUS_JOBS_CH_KM` instead of `RADIUS_KM` when it is set, since the jobs.ch alerts are already limited to a region on jobs.ch. The Source of the Posting that creates the Job decides; a later Posting from another Source does not change it.
 - A title containing a word from the exclusion list is out.
 - Jobs outside the radius are only kept when the posting allows home office *and* the description contains a full-remote phrase ("100% remote", "ortsunabhängig", ...). Those stay `unclear` until the AI scoring confirms them.
-- An alert mail Job whose place is only a country came in through the alert's remote filter and counts as remote. Without a full text it is kept on that filter (a snippet rarely names a remote phrase), and the AI drops it only when it finds the ad hybrid or on-site.
-- An alert mail Job whose place cannot be located (a region, for example) stays `unclear` unless the full-text lookup finds it at the Bundesagentur; then it takes that place and is decided again.
+- A jobs.ch alert mail Job takes employer, places and full text from its jobs.ch detail page, so it is decided like a Bundesagentur Job. Only Postings that may be in reach have their page read.
+- An Indeed alert mail Job whose place is only a country came in through the alert's remote filter and counts as remote. Without a full text it is kept on that filter (a snippet rarely names a remote phrase), and the AI drops it only when it finds the ad hybrid or on-site.
+- An Indeed alert mail Job whose place cannot be located (a region, for example) stays `unclear` unless the full-text lookup finds it at the Bundesagentur; then it takes that place and is decided again.
 
 Every decision is stored with its reason, including the ineligible ones.

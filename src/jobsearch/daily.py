@@ -1,7 +1,8 @@
 """The Daily run: collect Postings, decide Eligibility, store everything.
 
-Then the Indeed alert mails, if IMAP is configured, and a lookup of their Jobs at the
-Bundesagentur for the full text (see lookup_full_text). Two Bundesagentur queries per Search term:
+Then the alert mails (Indeed, jobs.ch), if IMAP is configured, and a lookup of the Indeed Jobs at
+the Bundesagentur for the full text (see lookup_full_text). jobs.ch Postings get their full text
+from the jobs.ch detail page instead. Two Bundesagentur queries per Search term:
 - a radius query around home without a date limit. It returns every offer that is
   currently online, so last_seen stays accurate for every Job in reach.
 - a nationwide query limited to recent offers, keeping only those with home office.
@@ -30,7 +31,10 @@ from .matching import (JobIndex, MatchRules, Placement, add_posting, attach, pla
 from .scoring import profile_hash
 from .sources import Location, Posting, safe_url
 from .sources.bundesagentur import BundesagenturClient, SchemaChanged
-from .sources.indeed_mail import Mailbox, MailError, parse_alert
+from .sources.alert_mail import SENDERS, Mailbox, MailError
+from .sources.indeed_mail import parse_alert
+from .sources.jobs_ch import Detail, JobsChClient, says_no_results
+from .sources.jobs_ch import parse_alert as parse_jobs_ch_alert
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +65,8 @@ class Counts:
     lookup_known: int = 0  # the clear hit was already stored, as a Posting of another Job
     lookup_dropped: int = 0  # lookups that found the same company, but no title and place close enough
     lookup_failures: int = 0
+    jobs_ch_details: int = 0  # jobs.ch detail pages read for a full text
+    jobs_ch_detail_failures: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -132,6 +138,77 @@ def record_terms(conn: sqlite3.Connection, found_by: dict[str, set[str]]) -> Non
            SELECT id, ? FROM postings WHERE source = 'bundesagentur' AND source_id = ?""",
         [(term, source_id) for source_id, terms in found_by.items() for term in terms],
     )
+
+
+def apply_detail(posting: Posting, detail: Detail, gazetteer: Gazetteer | None) -> None:
+    """The detail page's employer, places, remote type and full text replace what the mail line gave."""
+    if detail.company:
+        posting.company = detail.company
+    if detail.places:
+        # The page's places win, unless none of them can be located and the mail's could.
+        page = Posting(posting.source, posting.source_id, posting.title, posting.company,
+                       locations=[Location(label) for label in detail.places])
+        locate(page, gazetteer, Counts())
+        located = lambda p: any(loc.lat is not None for loc in p.locations)  # noqa: E731
+        if located(page) or not located(posting):
+            posting.locations = page.locations
+    posting.homeoffice_possible = posting.homeoffice_possible or detail.remote
+    posting.description = detail.description
+    posting.raw = {**(posting.raw or {}), "detail": {"places": detail.places, "remote": detail.remote,
+                                                      "date_posted": detail.date_posted}}
+
+
+def _maybe_in_reach(posting: Posting, cfg: Config) -> bool:
+    """False only for a Posting whose every known place is beyond both the jobs.ch and the Target company
+    radius, without home office: its detail page is not worth a request. The mail line is enough to tell that."""
+    if posting.homeoffice_possible:
+        return True
+    reach = max(cfg.radius_target_company_km, cfg.radius_jobs_ch_km or cfg.radius_km)
+    known = [loc for loc in posting.locations if loc.lat is not None and loc.lon is not None]
+    return not known or any(distance_km(cfg.home_lat, cfg.home_lon, loc.lat, loc.lon) <= reach for loc in known)
+
+
+def read_jobs_ch_details(conn: sqlite3.Connection, postings: list[Posting], jobs_ch: JobsChClient | None,
+                         cfg: Config, gazetteer: Gazetteer | None, counts: Counts) -> None:
+    """Full text for new jobs.ch Postings that may be in reach, read before they are stored so their Job gets
+    the page's employer and places. A failed read keeps the mail's values; fetch_jobs_ch_descriptions retries."""
+    if jobs_ch is None:
+        return
+    for posting in postings:
+        if conn.execute("SELECT 1 FROM postings WHERE source = 'jobs_ch' AND source_id = ?",
+                        (posting.source_id,)).fetchone() or not _maybe_in_reach(posting, cfg):
+            continue
+        try:
+            detail = jobs_ch.detail(posting.source_id)
+        except (requests.RequestException, ValueError) as e:
+            log.warning("jobs.ch detail for %s failed: %s", posting.source_id, e)
+            detail = None
+        if detail is None:
+            counts.jobs_ch_detail_failures += 1
+            continue
+        apply_detail(posting, detail, gazetteer)
+        counts.jobs_ch_details += 1
+
+
+def fetch_jobs_ch_descriptions(conn: sqlite3.Connection, jobs_ch: JobsChClient, counts: Counts) -> None:
+    """Retry the full text of jobs.ch Postings of Jobs in reach whose detail page failed before."""
+    rows = conn.execute(
+        """SELECT p.id, p.source_id FROM postings p JOIN jobs j ON j.id = p.job_id
+           WHERE p.source = 'jobs_ch' AND p.description IS NULL
+             AND j.eligibility IN ('eligible', 'unclear')"""
+    ).fetchall()
+    for row in rows:
+        try:
+            detail = jobs_ch.detail(row["source_id"])
+        except (requests.RequestException, ValueError) as e:
+            log.warning("jobs.ch detail for %s failed: %s", row["source_id"], e)
+            detail = None
+        if detail is None or not detail.description:
+            counts.jobs_ch_detail_failures += 1
+            continue
+        with conn:
+            conn.execute("UPDATE postings SET description = ? WHERE id = ?", (detail.description, row["id"]))
+        counts.jobs_ch_details += 1
 
 
 def fetch_missing_descriptions(conn: sqlite3.Connection, client: BundesagenturClient, counts: Counts) -> None:
@@ -291,7 +368,7 @@ def store_postings(conn: sqlite3.Connection, postings, cfg: Config, targets: lis
         posting.url = safe_url(posting.url)  # third-party links become href in the dashboard and the Digest
         placement = place(posting, cfg, targets)
         decision = decide(rules, posting.title, placement.distance_km,
-                          placement.is_target_company, posting.homeoffice_possible)
+                          placement.is_target_company, posting.homeoffice_possible, posting.source)
         _, outcome = attach(conn, posting, placement, decision, today.isoformat(), index, match_rules)
         if outcome:
             counts.new_jobs += 1
@@ -301,7 +378,7 @@ def store_postings(conn: sqlite3.Connection, postings, cfg: Config, targets: lis
 
 
 def collect_mail(conn: sqlite3.Connection, mailbox: Mailbox, cfg: Config, targets: list[TargetCompany], rules: Rules,
-                 index: JobIndex, today: date, counts: Counts) -> None:
+                 index: JobIndex, today: date, counts: Counts, jobs_ch: JobsChClient | None = None) -> None:
     """Store the Postings of each alert mail, then move the mail. Mails without Postings stay put."""
     gazetteer = Gazetteer.load(cfg.geo_path, (cfg.home_lat, cfg.home_lon))
     if gazetteer is None:
@@ -310,14 +387,23 @@ def collect_mail(conn: sqlite3.Connection, mailbox: Mailbox, cfg: Config, target
         with mailbox as box:
             # Before any Posting is stored, so a missing folder never leaves half-processed mails.
             processed = box.folder(cfg.imap_processed_folder)
-            for mail in box.indeed_mails():
+            for mail in box.alert_mails():
                 counts.alert_mails += 1
-                postings = parse_alert(mail.message)
+                if mail.source == "jobs_ch":
+                    postings = parse_jobs_ch_alert(mail.message, gazetteer.locate if gazetteer else None)
+                else:
+                    postings = parse_alert(mail.message)
+                if not postings and mail.source == "jobs_ch" and says_no_results(mail.message):
+                    box.move(mail.uid, processed)  # a new alert without jobs yet: nothing lost
+                    counts.alert_mails_processed += 1
+                    continue
                 if not postings:
                     log.warning("Alert mail without Postings stays in the inbox: %s", mail.subject)
                     counts.alert_mails_unread += 1
                     continue
                 counts.postings_seen += len(postings)
+                if mail.source == "jobs_ch":
+                    read_jobs_ch_details(conn, postings, jobs_ch, cfg, gazetteer, counts)
                 for posting in postings:
                     locate(posting, gazetteer, counts)
                 with conn:
@@ -349,8 +435,10 @@ def settings_snapshot(cfg: Config, targets: list[TargetCompany], rules: Rules, t
         "exclusions": profile_hash("\n".join(sorted(rules.exclusions))),
         "target_companies": profile_hash("\n".join(sorted(t.name for t in targets))),
         "alert_mail": alert_mail,
+        "alert_senders": [sender.source for sender in SENDERS] if alert_mail else [],
         "radius_km": rules.radius_km,
         "radius_target_company_km": rules.radius_target_company_km,
+        "radius_jobs_ch_km": rules.radius_jobs_ch_km,
         "remote_max_window_days": cfg.remote_max_window_days,
         "reopening_days": cfg.reopening_days,
         "max_scored_per_run": cfg.max_scored_per_run,
@@ -367,6 +455,7 @@ def run_daily(
     terms: list[str],
     today: date | None = None,
     mailbox: Mailbox | None = None,
+    jobs_ch: JobsChClient | None = None,
 ) -> Counts:
     today = today or date.today()
     counts = Counts()
@@ -386,11 +475,13 @@ def run_daily(
                 record_terms(conn, found_by)
             if mailbox is not None:
                 with tracing.step("alert mails", counts):
-                    collect_mail(conn, mailbox, cfg, targets, rules, index, today, counts)
+                    collect_mail(conn, mailbox, cfg, targets, rules, index, today, counts, jobs_ch)
                 with tracing.step("full text lookup", counts):
                     lookup_full_text(conn, client, cfg, targets, rules, today, counts)
             with tracing.step("missing descriptions", counts):
                 fetch_missing_descriptions(conn, client, counts)
+                if jobs_ch is not None:
+                    fetch_jobs_ch_descriptions(conn, jobs_ch, counts)
             with tracing.step("settle remote jobs", counts):
                 settle_remote_jobs(conn, counts)
         except Exception as e:

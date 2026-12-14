@@ -8,7 +8,7 @@ from jobsearch.companies import TargetCompany, normalize_company
 from jobsearch.daily import remote_window_days, run_daily
 from jobsearch.eligibility import INDEED_REMOTE_HINT, Rules
 from jobsearch.sources import Location, Posting
-from jobsearch.sources.indeed_mail import Mailbox
+from jobsearch.sources.alert_mail import Mailbox
 
 from .conftest import INDEED, FakeImap
 

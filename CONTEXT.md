@@ -7,7 +7,7 @@ Daily, mostly automated discovery of job openings for one candidate within reach
 ### Sources and ads
 
 **Source**:
-A place ads come from, such as the Bundesagentur API, the Indeed alert mail or a target company's career page.
+A place ads come from, such as the Bundesagentur API, the Indeed alert mail, the jobs.ch alert mail or a target company's career page.
 _Avoid_: Portal, channel, feed
 
 **Posting**:
@@ -39,7 +39,7 @@ The candidate's documented skills, experience and preferences, kept outside this
 _Avoid_: CV, knowhow
 
 **Eligibility**:
-A rule-based yes or no on whether a Job is in reach. A Job is eligible when it is within 30 km of the home location, within 70 km for Target companies, or fully remote, and it is not an Obvious mismatch. No judgment involved.
+A rule-based yes or no on whether a Job is in reach. A Job is eligible when it is within 30 km of the home location (a Job first found in a jobs.ch alert mail: within the jobs.ch radius, if one is set), within 70 km for Target companies, or fully remote, and it is not an Obvious mismatch. No judgment involved.
 _Avoid_: Filter, fit
 
 **Obvious mismatch**:
@@ -89,7 +89,7 @@ _Avoid_: Query, keyword list
 ### Runs and output
 
 **Daily run**:
-The collection of Postings from the Bundesagentur and the alert mail, due at the first logon of each day.
+The collection of Postings from the Bundesagentur and the alert mails (Indeed, jobs.ch), due at the first logon of each day.
 _Avoid_: Sync, crawl
 
 **Career scan**:

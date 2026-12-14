@@ -1,9 +1,4 @@
-"""Indeed Postings from job alert mails, read over IMAP (ADR 0002).
-
-Only mails from Indeed senders in the inbox are read. A mail is moved to the
-processed folder only after its Postings are stored. A mail that yields no
-Postings stays in the inbox and is reported, so a changed mail format shows up
-instead of silently losing Jobs.
+"""Indeed Postings from job alert mails (ADR 0002). The mailbox itself is alert_mail.
 
 The parser reads the plain-text part, which lists each job as one block:
 
@@ -23,22 +18,14 @@ organic results, since the mail asks not to pass them on.
 
 from __future__ import annotations
 
-import email
 import hashlib
-import imaplib
-import logging
 import re
-from dataclasses import dataclass
 from email.message import EmailMessage
-from email.policy import default as default_policy
 from email.utils import parseaddr
 from urllib.parse import parse_qs, urlparse
 
 from . import Location, Posting
 
-log = logging.getLogger(__name__)
-
-IMAP_PORT = 993
 _INDEED_DOMAIN = re.compile(r"(^|\.)indeed\.(com|de)$", re.IGNORECASE)
 # Indeed also sends account mails: login codes, alert confirmations, profile changes. They are
 # left alone in the inbox and not reported, since they never contain Jobs.
@@ -56,20 +43,7 @@ _SALARY = re.compile(r"^(bis zu |ab |up to |from )?[\d.,]+\s*€.*(pro|per|/)\s*
                      re.IGNORECASE)
 _MARKERS = {"schnellbewerbung", "aktiver arbeitgeber", "easily apply", "responsive employer", "neu", "new"}
 _NOWHERE = {"deutschland", "germany", "schweiz", "switzerland", "österreich", "austria"}
-_LIST_ROW = re.compile(r'^\((?P<flags>[^)]*)\) (?:"(?P<delim>[^"]*)"|NIL) (?P<name>.+)$')
 _REMOTE_PLACE = re.compile(r"^(remote|homeoffice|home office|home-office|von zu ?hause)\b", re.IGNORECASE)
-
-
-class MailError(Exception):
-    """The mailbox could not be read. The message is German and meant for the user."""
-
-
-@dataclass
-class AlertMail:
-    uid: str
-    sender: str
-    subject: str
-    message: EmailMessage
 
 
 def is_indeed(sender: str) -> bool:
@@ -122,81 +96,3 @@ def _posting(lines: list[str]) -> Posting:
         description=snippet or None, is_snippet=True,
         raw={"place": place, "salary": salary, "sponsored": not jk},
     )
-
-
-class Mailbox:
-    """The inbox over IMAP SSL. Use as a context manager."""
-
-    def __init__(self, host: str, user: str, password: str, imap_factory=imaplib.IMAP4_SSL):
-        self.host, self.user, self.password = host, user, password
-        self.imap_factory = imap_factory
-        self.imap = None
-
-    def __enter__(self) -> Mailbox:
-        try:
-            self.imap = self.imap_factory(self.host, IMAP_PORT)
-            self.imap.login(self.user, self.password)
-            self._ok(self.imap.select("INBOX"), "Posteingang öffnen")
-        except imaplib.IMAP4.error as e:
-            raise MailError(f"Anmeldung bei {self.host} fehlgeschlagen. Stimmen IMAP_USER und IMAP_PASSWORD, "
-                            f"und ist IMAP im Postfach erlaubt? ({e})") from None
-        except OSError as e:
-            raise MailError(f"Keine Verbindung zu {self.host}: {e}") from None
-        return self
-
-    def __exit__(self, *exc) -> None:
-        try:
-            self.imap.logout()
-        except Exception:  # logout after a broken connection is not worth an error
-            pass
-
-    @staticmethod
-    def _ok(response, action: str):
-        status, data = response
-        if status != "OK":
-            raise MailError(f"IMAP: {action} fehlgeschlagen ({data!r})")
-        return data
-
-    def indeed_mails(self) -> list[AlertMail]:
-        """Alert mails from Indeed in the inbox, without account mails. BODY.PEEK leaves them unread."""
-        uids = self._ok(self.imap.uid("SEARCH", None, '(FROM "indeed")'), "Suche")[0].split()
-        mails = []
-        for uid in uids:
-            data = self._ok(self.imap.uid("FETCH", uid, "(BODY.PEEK[])"), "Abruf")
-            raw = next((part[1] for part in data if isinstance(part, tuple)), None)
-            if raw is None:
-                continue
-            message = email.message_from_bytes(raw, policy=default_policy)
-            sender = str(message.get("From", ""))
-            subject = str(message.get("Subject", ""))
-            if is_account_mail(subject):
-                log.debug("Skipping Indeed account mail: %s", subject)
-            elif is_indeed(sender):
-                mails.append(AlertMail(uid.decode(), sender, str(message.get("Subject", "")), message))
-        return mails
-
-    def folder(self, name: str) -> str:
-        """The server's full name for a folder: an exact match, or a folder whose last path part
-        is `name`, such as "INBOX/verarbeitet" for "verarbeitet"."""
-        found = []
-        for row in self._ok(self.imap.list(), "Ordnerliste"):
-            match = _LIST_ROW.match(row.decode("utf-8", errors="replace") if isinstance(row, bytes) else str(row))
-            if match:
-                found.append((match["name"].strip('"'), match["delim"]))
-        if any(full == name for full, _ in found):
-            return name
-        nested = [full for full, delim in found if delim and full.split(delim)[-1] == name]
-        if len(nested) == 1:
-            return nested[0]
-        raise MailError(f"Ordner '{name}' nicht eindeutig gefunden (vorhanden: {', '.join(f for f, _ in found)}). "
-                        "Ordner im Postfach anlegen oder IMAP_PROCESSED_FOLDER anpassen.")
-
-    def move(self, uid: str, folder: str) -> None:
-        """Move a mail, with COPY + delete as fallback for servers without MOVE."""
-        quoted = '"' + folder.replace('"', '') + '"'
-        if b"MOVE" in self.imap.capabilities or "MOVE" in self.imap.capabilities:
-            self._ok(self.imap.uid("MOVE", uid, quoted), f"Verschieben nach {folder}")
-            return
-        self._ok(self.imap.uid("COPY", uid, quoted), f"Kopieren nach {folder}")
-        self._ok(self.imap.uid("STORE", uid, "+FLAGS", r"(\Deleted)"), "Löschen markieren")
-        self._ok(self.imap.expunge(), "Löschen")

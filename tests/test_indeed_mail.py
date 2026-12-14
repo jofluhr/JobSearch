@@ -8,7 +8,8 @@ import pytest
 from jobsearch import daily
 from jobsearch.eligibility import Rules
 from jobsearch.sources import Location, Posting
-from jobsearch.sources.indeed_mail import Mailbox, MailError, is_account_mail, is_indeed, parse_alert
+from jobsearch.sources.alert_mail import Mailbox, MailError
+from jobsearch.sources.indeed_mail import is_account_mail, is_indeed, parse_alert
 
 from .conftest import FIXTURES, INDEED, FakeImap, mail_bytes
 
@@ -49,7 +50,7 @@ def test_only_indeed_alert_mails_are_read():
     account = mail_bytes("Indeed <alert@indeed.com>", subject="Ihre Telefonnummer wurde geändert")
     imap = FakeImap({b"1": INDEED, b"2": OTHER, b"3": account})
     with Mailbox("imap.example.org", "u", "p", imap_factory=imap) as box:
-        mails = box.indeed_mails()
+        mails = box.alert_mails()
     assert [m.uid for m in mails] == ["1"]
     assert mails[0].subject == "Neue Jobs für dich"
 

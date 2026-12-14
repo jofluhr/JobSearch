@@ -43,8 +43,10 @@ LABELS = {
     "exclusions": "Ausschlussliste",
     "target_companies": "Zielunternehmen",
     "alert_mail": "Alert-Mail",
+    "alert_senders": "Alert-Absender",
     "radius_km": "Radius (km)",
     "radius_target_company_km": "Radius Zielunternehmen (km)",
+    "radius_jobs_ch_km": "Radius jobs.ch (km)",
     "remote_max_window_days": "Zeitfenster Remote (Tage)",
     "reopening_days": "Reopening nach (Tagen)",
     "max_scored_per_run": "Bewertungen pro Lauf",
@@ -55,7 +57,8 @@ HASHED = {"prompt_scoring", "prompt_career_extract", "prompt_search_terms", "pro
           "exclusions", "target_companies"}
 # Job status values that mean the candidate wanted the Job. Rejected is the company's decision.
 POSITIVE = ("interesting", "applied", "rejected")
-SOURCES = {"bundesagentur": "Bundesagentur", "indeed": "Alert-Mail", "career_page": "Karriereseiten"}
+SOURCES = {"bundesagentur": "Bundesagentur", "indeed": "Indeed-Alert", "jobs_ch": "jobs.ch-Alert",
+           "career_page": "Karriereseiten"}
 STARS = {3: "★★★", 2: "★★", 1: "★"}
 
 

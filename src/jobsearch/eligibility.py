@@ -28,6 +28,13 @@ class Rules:
     radius_km: int
     radius_target_company_km: int
     exclusions: tuple[str, ...]
+    # jobs.ch alerts are limited to a region on jobs.ch's side, so they may reach further than RADIUS_KM.
+    radius_jobs_ch_km: int | None = None
+
+    def radius_for(self, source: str | None) -> int:
+        if source == "jobs_ch" and self.radius_jobs_ch_km is not None:
+            return self.radius_jobs_ch_km
+        return self.radius_km
 
 
 @dataclass(frozen=True)
@@ -59,13 +66,16 @@ def decide(
     distance: float | None,
     is_target_company: bool,
     homeoffice_possible: bool,
+    source: str | None = None,
 ) -> Decision:
+    """`source` is the Source of the Posting that creates the Job; it picks the radius (Rules.radius_for)."""
     hit = obvious_mismatch(title, rules.exclusions)
     if hit:
         return Decision("ineligible", f"Ausschlussliste: {hit}")
-    if distance is not None and distance <= rules.radius_km:
+    radius = rules.radius_for(source)
+    if distance is not None and distance <= radius:
         return Decision("eligible")
-    if distance is not None and is_target_company and distance <= rules.radius_target_company_km:
+    if distance is not None and is_target_company and distance <= max(radius, rules.radius_target_company_km):
         return Decision("eligible")
     if homeoffice_possible:
         # Hybrid outside the radius is out, fully remote is in. Only the description tells which.

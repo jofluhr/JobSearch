@@ -39,6 +39,7 @@ class Config:
     model_scoring: str
     max_scored_per_run: int
     feedback_notes_in_prompt: int
+    radius_jobs_ch_km: int | None = None  # None: jobs.ch uses radius_km like every other Source
     imap_host: str = ""
     imap_user: str = ""
     imap_password: str = ""
@@ -149,6 +150,7 @@ def load(root: Path | None = None) -> Config:
         imap_host=os.environ.get("IMAP_HOST", "").strip(),
         imap_user=os.environ.get("IMAP_USER", "").strip(),
         imap_password=os.environ.get("IMAP_PASSWORD", "").strip(),
+        radius_jobs_ch_km=_int("RADIUS_JOBS_CH_KM", 0) or None,
         imap_processed_folder=os.environ.get("IMAP_PROCESSED_FOLDER", "").strip() or "verarbeitet",
         model_extraction=os.environ.get("MODEL_EXTRACTION", "").strip() or "haiku",
         career_scan_interval_days=_int("CAREER_SCAN_INTERVAL_DAYS", 7),
